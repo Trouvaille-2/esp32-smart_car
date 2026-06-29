@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//c//**)",
+      "Read(//c/Espressif//**)",
+      "Bash(pip --version)",
+      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\)\")",
+      "Bash(python -c \"import cv2; print\\('cv2:', cv2.__version__\\)\")",
+      "Bash(nvidia-smi)",
+      "Bash(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader)",
+      "Bash(pip install *)"
+    ]
+  }
+}
