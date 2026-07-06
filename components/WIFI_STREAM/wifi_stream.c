@@ -5,126 +5,217 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_http_server.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
 #include <string.h>
 
 static const char *TAG = "WIFI_STREAM";
 static char s_ip_addr[16] = {0};
 
-/* ========== WiFi AP 配置 ========== */
-#define WIFI_SSID       "ESP32-Car"
-#define WIFI_PASS       "12345678"
-#define WIFI_MAX_CONN   4
+/* ========== WiFi 配置 ========== */
+#define WIFI_MODE_AP    1   /* 1=AP模式, 0=STA模式 */
+#define AP_SSID         "ESP32-Car"
+#define AP_PASSWORD     "12345678"
+#define AP_MAX_CONNECT  4
 
-/* ========== MJPEG 流参数 ========== */
-#define STREAM_BOUNDARY "frame"
-#define STREAM_PART     "--" STREAM_BOUNDARY "\r\n" \
-                        "Content-Type: image/jpeg\r\n" \
-                        "Content-Length: %u\r\n\r\n"
+#define STA_SSID        "your_wifi"
+#define STA_PASSWORD    "your_password"
 
-/* ---------- WiFi 初始化 ---------- */
-static void wifi_ap_init(void)
+#define STREAM_BOUNDARY "123456789000000000000987654321"
+
+/* ========== WiFi 初始化 ========== */
+static void wifi_init(void)
 {
     esp_netif_init();
     esp_event_loop_create_default();
-    esp_netif_create_default_wifi_ap();
+    nvs_flash_init();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     esp_wifi_init(&cfg);
 
-    wifi_config_t wifi_cfg = {
-        .ap = {
-            .ssid           = WIFI_SSID,
-            .ssid_len       = strlen(WIFI_SSID),
-            .password       = WIFI_PASS,
-            .max_connection = WIFI_MAX_CONN,
-            .authmode       = WIFI_AUTH_WPA2_PSK,
-        },
-    };
-    esp_wifi_set_mode(WIFI_MODE_AP);
-    esp_wifi_set_config(WIFI_IF_AP, &wifi_cfg);
-    esp_wifi_start();
+    if (WIFI_MODE_AP) {
+        /* ---- AP 模式 ---- */
+        esp_netif_create_default_wifi_ap();
 
-    /* 获取 AP 的 IP */
-    esp_netif_t *ap_netif = esp_netif_get_handle_from_ifkey("AP_DEF");
-    if (ap_netif) {
-        esp_netif_ip_info_t ip_info;
-        esp_netif_get_ip_info(ap_netif, &ip_info);
-        esp_ip4addr_ntoa(&ip_info.ip, s_ip_addr, sizeof(s_ip_addr));
-    } else {
+        wifi_config_t wifi_config = {
+            .ap = {
+                .ssid = AP_SSID,
+                .ssid_len = strlen(AP_SSID),
+                .password = AP_PASSWORD,
+                .max_connection = AP_MAX_CONNECT,
+                .authmode = WIFI_AUTH_WPA2_PSK,
+            },
+        };
+        esp_wifi_set_mode(WIFI_MODE_AP);
+        esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
+        esp_wifi_start();
+
         strcpy(s_ip_addr, "192.168.4.1");
-    }
+        ESP_LOGI(TAG, "AP 模式: %s / %s", AP_SSID, AP_PASSWORD);
+    } else {
+        /* ---- STA 模式 ---- */
+        esp_netif_create_default_wifi_sta();
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        wifi_config_t wifi_config = {
+            .sta = {
+                .ssid = STA_SSID,
+                .password = STA_PASSWORD,
+            },
+        };
+        esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+        esp_wifi_start();
+        esp_wifi_connect();
 
-    ESP_LOGI(TAG, "WiFi AP 已启动: SSID=%s, IP=%s", WIFI_SSID, s_ip_addr);
-}
-
-/* ---------- MJPEG 流处理 ---------- */
-static esp_err_t stream_handler(httpd_req_t *req)
-{
-    esp_err_t err;
-    char part_buf[128];
-
-    /* 设置响应头: multipart/x-mixed-replace */
-    err = httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" STREAM_BOUNDARY);
-    if (err != ESP_OK) return err;
-
-    /* 不停发送 JPEG 帧 */
-    while (true) {
-        size_t jpg_len = 0;
-        uint8_t *jpg_buf = camera_capture(&jpg_len);
-        if (!jpg_buf || jpg_len == 0) {
-            ESP_LOGW(TAG, "获取图像失败");
-            continue;
+        /* 等 DHCP 获取 IP */
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (netif) {
+            esp_netif_ip_info_t ip;
+            esp_netif_get_ip_info(netif, &ip);
+            esp_ip4addr_ntoa(&ip.ip, s_ip_addr, sizeof(s_ip_addr));
         }
-
-        /* 发送 multipart 边界头 */
-        int part_len = snprintf(part_buf, sizeof(part_buf), STREAM_PART, jpg_len);
-        err = httpd_resp_send_chunk(req, part_buf, part_len);
-        if (err != ESP_OK) break;
-
-        /* 发送 JPEG 数据 */
-        err = httpd_resp_send_chunk(req, (const char *)jpg_buf, jpg_len);
-        camera_return_frame();
-        if (err != ESP_OK) break;
-
-        /* 粗略控制帧率 */
-        vTaskDelay(pdMS_TO_TICKS(50));  // ~20 FPS 上限
     }
-
-    ESP_LOGI(TAG, "客户端断开连接");
-    return ESP_FAIL;
 }
 
-/* ---------- 首页 HTML ---------- */
-static const char index_html[] =
-    "<!DOCTYPE html>"
-    "<html><head>"
+/* ========== HTTP 请求处理 ========== */
+
+/* ---- 首页 ---- */
+static const char web_page[] =
+    "<!DOCTYPE html><html><head>"
     "<meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>ESP32 Smart Car</title>"
     "<style>"
-    "body{background:#111;color:#fff;text-align:center;font-family:Arial;margin-top:20px}"
-    "img{border:3px solid #333;border-radius:8px;max-width:100%}"
-    "h1{color:#0f0}"
-    "</style>"
-    "</head><body>"
-    "<h1>ESP32 智能小车</h1>"
-    "<p>摄像头实时画面</p>"
-    "<img src='/stream'>"
+    "*{margin:0;padding:0;box-sizing:border-box}"
+    "body{background:#111;color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}"
+    "h1{margin:16px 0 8px;font-size:1.2rem;color:#0af}"
+    "#stream{width:100%%;max-width:800px;border:2px solid #333;border-radius:8px;background:#000}"
+    ".bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;justify-content:center}"
+    "button{background:#333;color:#fff;border:1px solid #555;padding:8px 16px;border-radius:6px;cursor:pointer}"
+    "button:hover{background:#555}"
+    "#info{color:#888;font-size:13px;padding:8px}"
+    "</style></head><body>"
+    "<h1>📷 ESP32 智能小车</h1>"
+    "<img id='stream' src='/stream'>"
+    "<div class='bar'>"
+    "<button onclick='fetch(\"/capture\").then(r=>r.blob()).then(b=>{const a=document.createElement(\"a\");a.href=URL.createObjectURL(b);a.download=\"photo.jpg\";a.click()})'>📸 拍照</button>"
+    "<button onclick='fetch(\"/res?w=640&h=480\").then(r=>r.json()).then(d=>document.getElementById(\"info\").textContent=d.msg)'>640×480</button>"
+    "<button onclick='fetch(\"/res?w=320&h=240\").then(r=>r.json()).then(d=>document.getElementById(\"info\").textContent=d.msg)'>320×240</button>"
+    "<button onclick='fetch(\"/res?w=160&h=120\").then(r=>r.json()).then(d=>document.getElementById(\"info\").textContent=d.msg)'>160×120</button>"
+    "</div><div id='info'>" s_ip_addr "</div>"
     "</body></html>";
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_send(req, index_html, strlen(index_html));
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr(req, web_page);
     return ESP_OK;
 }
 
-/* ---------- HTTP 服务器 ---------- */
+/* ---- 状态 ---- */
+static esp_err_t status_handler(httpd_req_t *req)
+{
+    sensor_t *sensor = camera_get_sensor();
+    char buf[256];
+    snprintf(buf, sizeof(buf),
+        "{\"ip\":\"%s\",\"status\":\"running\"}", s_ip_addr);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, buf);
+    return ESP_OK;
+}
+
+/* ---- 拍照 ---- */
+static esp_err_t capture_handler(httpd_req_t *req)
+{
+    size_t jpg_len = 0;
+    uint8_t *jpg_buf = camera_capture(&jpg_len);
+    if (!jpg_buf) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=capture.jpg");
+    esp_err_t res = httpd_resp_send(req, (const char *)jpg_buf, jpg_len);
+    camera_return_frame();
+    return res;
+}
+
+/* ---- MJPEG 流 ---- */
+static esp_err_t stream_handler(httpd_req_t *req)
+{
+    esp_err_t res;
+    char part_buf[128];
+
+    httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" STREAM_BOUNDARY);
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+
+    while (1) {
+        size_t jpg_len = 0;
+        uint8_t *jpg_buf = camera_capture(&jpg_len);
+        if (!jpg_buf) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
+        int hlen = snprintf(part_buf, sizeof(part_buf),
+            "--" STREAM_BOUNDARY "\r\n"
+            "Content-Type: image/jpeg\r\n"
+            "Content-Length: %lu\r\n\r\n", (unsigned long)jpg_len);
+
+        res = httpd_resp_send_chunk(req, part_buf, hlen);
+        if (res != ESP_OK) { camera_return_frame(); break; }
+
+        res = httpd_resp_send_chunk(req, (const char *)jpg_buf, jpg_len);
+        camera_return_frame();
+        if (res != ESP_OK) break;
+
+        res = httpd_resp_send_chunk(req, "\r\n", 2);
+        if (res != ESP_OK) break;
+    }
+
+    return ESP_FAIL;
+}
+
+/* ---- 切换分辨率 ---- */
+static esp_err_t resolution_handler(httpd_req_t *req)
+{
+    char buf[64], w_str[8], h_str[8];
+    int w = 640, h = 480;
+
+    if (httpd_req_get_url_query_str(req, buf, sizeof(buf)) == ESP_OK) {
+        httpd_query_key_value(buf, "w", w_str, sizeof(w_str));
+        httpd_query_key_value(buf, "h", h_str, sizeof(h_str));
+        w = atoi(w_str);
+        h = atoi(h_str);
+    }
+
+    framesize_t fs = FRAMESIZE_VGA;
+    for (int i = 0; i < FRAMESIZE_INVALID; i++) {
+        if (resolution[i].width == w && resolution[i].height == h) {
+            fs = (framesize_t)i;
+            break;
+        }
+    }
+
+    sensor_t *sensor = camera_get_sensor();
+    if (sensor) sensor->set_framesize(sensor, fs);
+
+    char json[96];
+    snprintf(json, sizeof(json), "{\"status\":\"ok\",\"msg\":\"%dx%d\"}", w, h);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, json);
+    return ESP_OK;
+}
+
+/* ========== HTTP 服务器 ========== */
 static void http_server_start(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 4;
+    config.max_uri_handlers = 8;
     config.lru_purge_enable = true;
-    config.stack_size       = 8192;
+    config.stack_size = 8192;
 
     httpd_handle_t server = NULL;
     if (httpd_start(&server, &config) != ESP_OK) {
@@ -132,19 +223,15 @@ static void http_server_start(void)
         return;
     }
 
-    httpd_uri_t uri_index = {
-        .uri       = "/",
-        .method    = HTTP_GET,
-        .handler   = index_handler,
+    httpd_uri_t uris[] = {
+        { .uri = "/",        .method = HTTP_GET, .handler = index_handler },
+        { .uri = "/stream",  .method = HTTP_GET, .handler = stream_handler },
+        { .uri = "/capture", .method = HTTP_GET, .handler = capture_handler },
+        { .uri = "/status",  .method = HTTP_GET, .handler = status_handler },
+        { .uri = "/res",     .method = HTTP_GET, .handler = resolution_handler },
     };
-    httpd_register_uri_handler(server, &uri_index);
-
-    httpd_uri_t uri_stream = {
-        .uri       = "/stream",
-        .method    = HTTP_GET,
-        .handler   = stream_handler,
-    };
-    httpd_register_uri_handler(server, &uri_stream);
+    for (int i = 0; i < sizeof(uris)/sizeof(uris[0]); i++)
+        httpd_register_uri_handler(server, &uris[i]);
 
     ESP_LOGI(TAG, "HTTP 服务器已启动: http://%s", s_ip_addr);
 }
@@ -153,7 +240,7 @@ static void http_server_start(void)
 
 void wifi_stream_start(void)
 {
-    wifi_ap_init();
+    wifi_init();
     http_server_start();
 }
 

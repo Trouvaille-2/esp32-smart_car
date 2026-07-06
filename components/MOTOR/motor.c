@@ -26,13 +26,13 @@
 
 /* ---------- 左轮方向 ---------- */
 static inline void left_dir_forward(void) {
-    gpio_set_level(AIN1_GPIO, 0);
-    gpio_set_level(AIN2_GPIO, 1);
+    gpio_set_level(AIN1_GPIO, 1);
+    gpio_set_level(AIN2_GPIO, 0);
 }
 
 static inline void left_dir_backward(void) {
-    gpio_set_level(AIN1_GPIO, 1);
-    gpio_set_level(AIN2_GPIO, 0);
+    gpio_set_level(AIN1_GPIO, 0);
+    gpio_set_level(AIN2_GPIO, 1);
 }
 
 static inline void left_dir_stop(void) {
@@ -42,13 +42,13 @@ static inline void left_dir_stop(void) {
 
 /* ---------- 右轮方向 ---------- */
 static inline void right_dir_forward(void) {
-    gpio_set_level(BIN1_GPIO, 0);
-    gpio_set_level(BIN2_GPIO, 1);
+    gpio_set_level(BIN1_GPIO, 1);
+    gpio_set_level(BIN2_GPIO, 0);
 }
 
 static inline void right_dir_backward(void) {
-    gpio_set_level(BIN1_GPIO, 1);
-    gpio_set_level(BIN2_GPIO, 0);
+    gpio_set_level(BIN1_GPIO, 0);
+    gpio_set_level(BIN2_GPIO, 1);
 }
 
 static inline void right_dir_stop(void) {

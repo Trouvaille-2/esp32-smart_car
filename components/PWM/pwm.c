@@ -2,8 +2,9 @@
 #include "driver/ledc.h"
 
 /* ========== 引脚与通道定义 ========== */
+/* PWMA(GPIO1)→左轮, PWMB(GPIO21)→右轮 */
 #define LEFT_MOTOR_PWM_GPIO     GPIO_NUM_1   /* PWMA — 左轮 */
-#define RIGHT_MOTOR_PWM_GPIO    GPIO_NUM_21  /* PWMB — 右轮 (避开摄像头引脚) */
+#define RIGHT_MOTOR_PWM_GPIO    GPIO_NUM_21  /* PWMB — 右轮 */
 
 #define PWM_TIMER               LEDC_TIMER_1
 #define PWM_SPEED_MODE          LEDC_LOW_SPEED_MODE
