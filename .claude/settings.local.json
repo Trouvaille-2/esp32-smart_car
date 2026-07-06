@@ -9,7 +9,26 @@
       "Bash(nvidia-smi)",
       "Bash(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader)",
       "Bash(pip install *)",
-      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\); print\\('CUDA available:', torch.cuda.is_available\\(\\)\\); print\\('CUDA version:', torch.version.cuda\\)\")"
+      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\); print\\('CUDA available:', torch.cuda.is_available\\(\\)\\); print\\('CUDA version:', torch.version.cuda\\)\")",
+      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\); print\\('CUDA:', torch.cuda.is_available\\(\\)\\); print\\('显卡:', torch.cuda.get_device_name\\(0\\) if torch.cuda.is_available\\(\\) else '无'\\); from ultralytics import YOLO; print\\('Ultralytics:', YOLO.__module__\\)\")",
+      "Bash(python -c \"import torch; print\\(torch.__file__\\)\")",
+      "Bash(pip uninstall *)",
+      "Bash(python -c \"import torch; print\\(torch.__version__\\)\")",
+      "Bash(pip list *)",
+      "Bash(pip show *)",
+      "Bash(rm -rf /c/Users/trouvaille-2/AppData/Local/Programs/Python/Python311/Lib/site-packages/torch)",
+      "Bash(rm -rf /c/Users/trouvaille-2/AppData/Local/Programs/Python/Python311/Lib/site-packages/torchvision)",
+      "Bash(python -c \"import torch\")",
+      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\); print\\('CUDA可用:', torch.cuda.is_available\\(\\)\\); print\\('显卡:', torch.cuda.get_device_name\\(0\\) if torch.cuda.is_available\\(\\) else '无'\\)\")",
+      "Bash(python -c \"import sys; print\\('\\\\n'.join\\(sys.path\\)\\)\")",
+      "Bash(python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124)",
+      "Bash(python -c \"import torch; print\\('torch:', torch.__version__\\); print\\('CUDA:', torch.cuda.is_available\\(\\)\\); print\\('显卡:', torch.cuda.get_device_name\\(0\\) if torch.cuda.is_available\\(\\) else '无'\\)\")",
+      "Bash(/c/Users/trouvaille-2/AppData/Local/Programs/Python/Python311/python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124 --force-reinstall --no-deps)",
+      "Bash(python -m pip install ultralytics)",
+      "Bash(python test_yolo.py)",
+      "Bash(python test_yolo_small.py)",
+      "Bash(tail -20 /c/WINDOWS/TEMP/claude/d--Desktop-code-esp32-smart-car/5934ab92-f47e-41ed-ad61-047222b65707/tasks/bqkpg5sur.output 2>/dev/null)",
+      "Read(//c/WINDOWS/TEMP/claude/d--Desktop-code-esp32-smart-car/5934ab92-f47e-41ed-ad61-047222b65707/tasks/**)"
     ]
   }
 }
