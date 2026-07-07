@@ -1,6 +1,8 @@
 #include "camera.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "CAMERA";
 static camera_fb_t *s_fb = NULL;
@@ -41,18 +43,18 @@ static camera_config_t camera_cfg = {
     .pin_vsync    = CAM_PIN_VSYNC,
     .pin_href     = CAM_PIN_HREF,
     .pin_pclk     = CAM_PIN_PCLK,
-    .xclk_freq_hz = 20000000,
+    .xclk_freq_hz = 10000000,   /* 10MHz - 降低时钟防止溢出 */
     .ledc_timer   = LEDC_TIMER_0,
     .ledc_channel = LEDC_CHANNEL_0,
     .pixel_format = PIXFORMAT_JPEG,
-    .frame_size   = FRAMESIZE_VGA,          /* 640×480 */
-    .jpeg_quality = 10,
-    .fb_count     = 3,                      /* 三缓冲更流畅 */
+    .frame_size   = FRAMESIZE_QQVGA,    /* 160x120 保证稳定 */
+    .jpeg_quality = 15,
+    .fb_count     = 2,
     .grab_mode    = CAMERA_GRAB_WHEN_EMPTY,
 };
 
 /** 当前使用的帧尺寸（供 WIFI_STREAM 获取宽高） */
-static framesize_t s_current_fs = FRAMESIZE_VGA;
+static framesize_t s_current_fs = FRAMESIZE_QQVGA;
 
 int camera_init(void)
 {
@@ -63,8 +65,8 @@ int camera_init(void)
 
     if (psram_ok) {
         camera_cfg.fb_location = CAMERA_FB_IN_PSRAM;
-        camera_cfg.frame_size  = FRAMESIZE_VGA;
-        camera_cfg.jpeg_quality = 10;
+        camera_cfg.frame_size  = FRAMESIZE_QQVGA;
+        camera_cfg.jpeg_quality = 15;
         camera_cfg.fb_count    = 3;
     } else {
         ESP_LOGW(TAG, "PSRAM 不可用，降级到 QQVGA (160×120)");
@@ -81,15 +83,25 @@ int camera_init(void)
         return -1;
     }
 
-    /* 打印传感器信息 */
+    /* 配置传感器参数 */
     sensor_t *sensor = esp_camera_sensor_get();
     if (sensor) {
+        sensor->set_quality(sensor, 15);       /* 压缩比 */
+        sensor->set_framesize(sensor, FRAMESIZE_QQVGA);
+        sensor->set_brightness(sensor, 0);     /* 默认亮度 */
+        sensor->set_saturation(sensor, 0);     /* 默认饱和度 */
+        sensor->set_ae_level(sensor, 0);       /* 自动曝光 */
+        sensor->set_agc_gain(sensor, 0);       /* 自动增益 */
+
         camera_sensor_info_t *info = esp_camera_sensor_get_info(&sensor->id);
         ESP_LOGI(TAG, "传感器: %s", info ? info->name : "未知");
         ESP_LOGI(TAG, "分辨率: %dx%d",
                  resolution[sensor->status.framesize].width,
                  resolution[sensor->status.framesize].height);
     }
+
+    /* 等待传感器稳定 */
+    vTaskDelay(pdMS_TO_TICKS(200));
 
     ESP_LOGI(TAG, "摄像头初始化成功");
     return 0;

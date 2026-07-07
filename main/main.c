@@ -7,73 +7,97 @@
 #include "motor.h"
 #include "camera.h"
 #include "wifi_stream.h"
+#include "follow.h"
+#include "detector.h"
 
 static const char *TAG = "MAIN";
 
-/* ========== 测试参数 ========== */
-#define TEST_SPEED      600
-#define TEST_INTERVAL   5000
-
-typedef struct {
-    const char *name;
-    void (*action)(uint16_t);
-    uint16_t speed;
-} test_step_t;
-
-static const test_step_t test_sequence[] = {
-    { "前进",    motor_forward,   TEST_SPEED },
-    { "后退",    motor_backward,  TEST_SPEED },
-    { "左转",    motor_turn_left, TEST_SPEED },
-    { "右转",    motor_turn_right,TEST_SPEED },
-    { "停止",    NULL,            0          },
-};
-
-static void run_test_sequence(void)
-{
-    for (size_t i = 0; i < sizeof(test_sequence) / sizeof(test_sequence[0]); i++) {
-        printf("[%s]\n", test_sequence[i].name);
-        if (test_sequence[i].action)
-            test_sequence[i].action(test_sequence[i].speed);
-        else
-            motor_stop();
-        vTaskDelay(pdMS_TO_TICKS(TEST_INTERVAL));
-    }
-}
+/* ===== 检测模式选择 =====
+ *   0 = HSV 颜色检测（白色乒乓球，模型就绪前使用）
+ *   1 = YOLO 模型检测（需要先部署模型文件）
+ */
+#define USE_YOLO    0
 
 void app_main(void)
 {
     ESP_LOGI(TAG, "=================================");
-    ESP_LOGI(TAG, "  ESP32 智能小车 — 摄像头+电机");
+    ESP_LOGI(TAG, "  ESP32 智能小车 — 视觉跟随");
+    ESP_LOGI(TAG, "  检测模式: %s", USE_YOLO ? "YOLO" : "HSV");
     ESP_LOGI(TAG, "=================================");
 
-    /* ---- 初始化硬件 ---- */
+    /* 初始化 */
     led_init();
     motor_init();
+    follow_init();
 
-    /* ---- 初始化摄像头 ---- */
     if (camera_init() != 0) {
-        ESP_LOGE(TAG, "摄像头初始化失败，跳过摄像头功能");
+        ESP_LOGE(TAG, "摄像头初始化失败");
     } else {
         ESP_LOGI(TAG, "摄像头就绪");
     }
 
-    /* ---- 启动 WiFi 图传 ---- */
+#if USE_YOLO
+    if (detector_init() != 0) {
+        ESP_LOGE(TAG, "模型加载失败，切换 HSV 模式");
+    }
+#endif
+
     wifi_stream_start();
 
-    /* ---- LED 亮 1 秒提示启动完成 ---- */
     gpio_set_level(GPIO_NUM_14, 1);
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    vTaskDelay(pdMS_TO_TICKS(500));
     gpio_set_level(GPIO_NUM_14, 0);
 
-    /* ---- 主循环：电机测试 ---- */
-    while (1) {
-        printf("\n--- 开始一轮测试 ---\n");
-        run_test_sequence();
+    /* 跟随主循环 */
+    det_result_t det;
+    yolo_result_t yolo;
+    size_t jpg_len = 0;
+    uint8_t *jpg_buf = NULL;
+    int lost_count = 0;
+    int last_cx = 80, last_cy = 60;
 
-        for (int i = 0; i < 3; i++) {
-            gpio_toggle(GPIO_NUM_14);
-            vTaskDelay(pdMS_TO_TICKS(300));
+    while (1) {
+        /* 获取一帧图像 */
+        jpg_buf = camera_capture(&jpg_len);
+        if (!jpg_buf) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
         }
-        gpio_set_level(GPIO_NUM_14, 0);
+
+#if USE_YOLO
+        /* YOLO 检测 */
+        int found = -1;
+        if (detector_run(jpg_buf, jpg_len, &yolo) == 0) {
+            found = detector_pick_target(&yolo, 0, &det);  /* 0=跟人 */
+        }
+        camera_return_frame();
+#else
+        /* HSV 颜色检测（白色乒乓球） */
+        int found = hsv_detect_ball(jpg_buf, jpg_len, &det);
+        camera_return_frame();
+#endif
+
+        if (found == 0) {
+            lost_count = 0;
+            last_cx = det.cx;
+            last_cy = det.cy;
+            follow_update(&det, 160, 120);
+            gpio_set_level(GPIO_NUM_14, 1);
+        } else {
+            lost_count++;
+            if (lost_count < 5) {
+                det.cx = last_cx;
+                det.cy = last_cy;
+                det.detected = 1;
+                det.area = 8000;
+                follow_update(&det, 160, 120);
+            } else {
+                det.detected = 0;
+                follow_update(&det, 160, 120);
+                gpio_set_level(GPIO_NUM_14, 0);
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(30));
     }
 }
